@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { api } from "$lib/api";
   import { confirmAction } from "$lib/confirm";
-  import type { DiscoveredApk, InstalledVersion, QuickAppRow, ShizukuStatus } from "$lib/types";
+  import type { DiscoveredApk, InstalledVersion } from "$lib/types";
 
   let { serial }: { serial: string } = $props();
 
@@ -23,9 +22,6 @@
   /// Install outcome per APK path. Keyed rather than single-valued so an
   /// Install-all run leaves every row's result on screen, not just the last.
   let installResults = $state<Record<string, InstallOutcome>>({});
-  /// Path of the most recent install, so a file picked outside the currently
-  /// listed folder still gets its result rendered (below the list).
-  let lastInstalledPath = $state<string | null>(null);
   let scanError = $state<string | null>(null);
   // Auto-discovered APK list — re-scanned whenever the user picks a folder
   // (or after a successful install in case files were added/removed).
@@ -50,58 +46,6 @@
   let batchSummary = $state<string | null>(null);
   let batchOk = $state(false);
   let busy = $derived(sideloadBusy !== null || batchRunning);
-  /// The result of a one-off install whose file isn't in the listed folder —
-  /// it has no row to render under, so it shows below the list instead.
-  let looseResult = $derived(
-    lastInstalledPath && !discoveredApks.some((a) => a.path === lastInstalledPath)
-      ? (installResults[lastInstalledPath] ?? null)
-      : null,
-  );
-
-  // Quick-install catalog (arch-aware auto-download).
-  let quickApps = $state<QuickAppRow[]>([]);
-  let quickBusy = $state<string | null>(null);
-  let quickMsg = $state("");
-  let quickMsgPkg = $state<string | null>(null);
-  let quickOk = $state(false);
-
-  let shizukuBusy = $state(false);
-  let shizukuMsg = $state("");
-  let shizukuOk = $state(false);
-  // Live install/running state for the status dot. null until the first probe
-  // (or if a probe fails) — rendered as "unknown" rather than a false negative.
-  let shizukuStatus = $state<ShizukuStatus | null>(null);
-  let shizukuCheckBusy = $state(false);
-  let shizukuStatusLabel = $derived(
-    shizukuStatus === null
-      ? shizukuCheckBusy
-        ? "Checking…"
-        : "Status unknown"
-      : shizukuStatus.running
-        ? "Service running"
-        : shizukuStatus.installed
-          ? "Installed · service stopped"
-          : "Not installed",
-  );
-
-  async function pickAndInstallApk() {
-    const selected = await openDialog({
-      multiple: false,
-      directory: false,
-      filters: [{ name: "Android Packages", extensions: ["apk"] }],
-    });
-    if (!selected || Array.isArray(selected)) return;
-    // Remember the folder the user picked from so we can show the
-    // surrounding APKs as a quick-pick list.
-    const lastSep = Math.max(selected.lastIndexOf("/"), selected.lastIndexOf("\\"));
-    if (lastSep > 0) {
-      const folder = selected.slice(0, lastSep);
-      localStorage.setItem("shieldopt.lastApkFolder", folder);
-      await scanApkFolder(folder);
-    }
-    await installApkPath(selected);
-  }
-
   async function pickApkFolder() {
     const picked = await openDialog({ multiple: false, directory: true });
     if (!picked || Array.isArray(picked)) return;
@@ -151,7 +95,6 @@
     allowDowngrade = false,
   ): Promise<boolean> {
     sideloadBusy = path;
-    lastInstalledPath = path;
     delete installResults[path];
     // A single install invalidates the previous run's tally.
     if (!batchRunning) batchSummary = null;
@@ -338,90 +281,18 @@
     return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
   }
 
-  async function loadQuickApps() {
-    try {
-      quickApps = await api.listQuickApps(serial);
-    } catch {
-      // Non-fatal — the rest of the tab still works without the catalog.
+  function showSavedFolder(event: Event) {
+    if (event.currentTarget instanceof HTMLDetailsElement && event.currentTarget.open) {
+      savedFolder = localStorage.getItem("shieldopt.lastApkFolder") ?? "";
     }
   }
-
-  async function installQuick(pkg: string) {
-    quickBusy = pkg;
-    quickMsgPkg = pkg;
-    quickMsg = "";
-    quickOk = false;
-    try {
-      const r = await api.installQuickApp(serial, pkg);
-      quickOk = r.ok;
-      quickMsg = r.ok ? "Installed." : installFailureSummary(r.message);
-      if (r.ok) await loadQuickApps();
-    } catch (e) {
-      quickMsg = String(e);
-    } finally {
-      quickBusy = null;
-    }
-  }
-
-  async function setupShizuku() {
-    shizukuBusy = true;
-    shizukuMsg = "";
-    shizukuOk = false;
-    try {
-      const r = await api.setupShizuku(serial);
-      shizukuOk = r.ok;
-      shizukuMsg = r.message;
-      await loadQuickApps();
-      await checkShizuku();
-    } catch (e) {
-      shizukuMsg = String(e);
-    } finally {
-      shizukuBusy = false;
-    }
-  }
-
-  /// Probe whether Shizuku is installed and its service is live — drives the
-  /// status dot. Best-effort: a failed probe leaves the dot in the "unknown"
-  /// state rather than reporting a false "stopped".
-  async function checkShizuku() {
-    shizukuCheckBusy = true;
-    try {
-      shizukuStatus = await api.shizukuStatus(serial);
-    } catch {
-      shizukuStatus = null;
-    } finally {
-      shizukuCheckBusy = false;
-    }
-  }
-
-  onMount(() => {
-    const last = localStorage.getItem("shieldopt.lastApkFolder");
-    if (last) savedFolder = last;
-    loadQuickApps();
-    checkShizuku();
-  });
 </script>
 
-<div role="tabpanel" tabindex={0} id="tabpanel-sideload" aria-labelledby="tab-sideload">
-<div class="card">
-  <div class="card-header">
-    <h2>Install APK</h2>
-    <div class="header-actions">
-      <button onclick={pickApkFolder} disabled={busy || discoveryBusy}>
-        {discoveryBusy ? "Scanning…" : "Choose folder…"}
-      </button>
-      <button class="primary" onclick={pickAndInstallApk} disabled={busy}>
-        {sideloadBusy !== null && !batchRunning ? "Installing…" : "Pick file…"}
-      </button>
-    </div>
-  </div>
-  <p class="muted small">
-    Pick a file directly, or point at a folder and we'll list every APK inside.
-    Either way, install runs <code>adb install -r &lt;file&gt;</code> — and
-    <code>-d</code> on top when the APK is older than what's on the device, so
-    downgrades go through where Android allows them.
-  </p>
-
+<details class="card" ontoggle={showSavedFolder}>
+  <summary>APK folder and versions</summary>
+  <button onclick={pickApkFolder} disabled={busy || discoveryBusy}>
+    {discoveryBusy ? "Scanning…" : "Choose folder…"}
+  </button>
   {#if savedFolder}
     <div class="apk-folder-row"><span class="mono">{savedFolder}</span><button onclick={() => scanApkFolder(savedFolder)} disabled={busy || discoveryBusy}>Scan folder</button></div>
   {/if}
@@ -498,11 +369,7 @@
   {#if scanError}
     <div class="install-result bad"><span>✕ {scanError}</span></div>
   {/if}
-
-  {#if looseResult && lastInstalledPath}
-    {@render resultLine(lastInstalledPath, looseResult)}
-  {/if}
-</div>
+</details>
 
 {#snippet resultLine(path: string, res: InstallOutcome)}
   <div class="install-result" class:ok={res.ok} class:bad={!res.ok}>
@@ -519,87 +386,6 @@
     {/if}
   </div>
 {/snippet}
-
-<div class="card section-card">
-  <div class="shizuku-row">
-    <div>
-      <div class="shizuku-header">
-        <h2>Shizuku</h2>
-        <span
-          class="status-dot"
-          class:running={shizukuStatus?.running}
-          class:stopped={!!shizukuStatus && shizukuStatus.installed && !shizukuStatus.running}
-          class:checking={shizukuCheckBusy}
-          aria-hidden="true"
-        ></span>
-        <span class="shizuku-status muted small">{shizukuStatusLabel}</span>
-        <button
-          class="icon-check"
-          onclick={checkShizuku}
-          disabled={shizukuCheckBusy}
-          title="Check whether Shizuku's service is running"
-          aria-label="Check Shizuku status"
-        >
-          {shizukuCheckBusy ? "…" : "⟳"}
-        </button>
-      </div>
-      <div class="muted small">
-        Installs Shizuku if it's missing, then starts its service so other apps can use
-        elevated ADB permissions — no root, and no pairing code (Android TV never shows
-        one). The service stops on reboot; press this again to start it back up.
-      </div>
-      {#if shizukuMsg}
-        <div class="install-result" class:ok={shizukuOk} class:bad={!shizukuOk}>
-          <span>{shizukuOk ? "✓" : "✕"} {shizukuMsg}</span>
-        </div>
-      {/if}
-    </div>
-    <button class="primary" onclick={setupShizuku} disabled={shizukuBusy}>
-      {shizukuBusy ? "Starting…" : "Install / Start"}
-    </button>
-  </div>
-</div>
-
-<div class="card section-card">
-  <h2>Quick install</h2>
-  <p class="muted small">
-    We fetch the build that matches your device's CPU from the official source and
-    install it. This briefly turns off Play Protect (which flags these apps) and
-    restores it afterward.
-  </p>
-  {#if quickApps.length > 0}
-    <ul class="catalog-list">
-      {#each quickApps as q (q.package)}
-        <li>
-          <div>
-            <div class="apk-name">{q.name}</div>
-            <div class="muted small">{q.description}</div>
-            <div class="muted small mono">
-              {q.package}
-              {#if q.installed}<span class="tag installed">INSTALLED</span>{/if}
-            </div>
-            {#if quickMsgPkg === q.package && quickMsg}
-              <div class="install-result" class:ok={quickOk} class:bad={!quickOk}>
-                <span>{quickOk ? "✓" : "✕"} {quickMsg}</span>
-              </div>
-            {/if}
-          </div>
-          <button
-            class="small-action primary"
-            onclick={() => installQuick(q.package)}
-            disabled={quickBusy !== null}
-          >
-            {quickBusy === q.package ? "Installing…" : q.installed ? "Reinstall" : "Install"}
-          </button>
-        </li>
-      {/each}
-    </ul>
-  {:else}
-    <p class="muted small">Catalog not loaded — check the connection and reopen this tab.</p>
-  {/if}
-</div>
-</div>
-
 <style>
   /* Shared scoped utilities duplicated from the page; global rules
      (.muted, button, input) live in the layout and are inherited. */
@@ -609,21 +395,9 @@
     border-radius: 8px;
     padding: 1.2rem;
   }
-  .card h2 {
-    margin: 0 0 0.8rem;
-    font-size: 1.1rem;
-  }
-  .card-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-  }
-  .header-actions {
-    display: flex;
-    gap: 0.8rem;
-    align-items: center;
-  }
+  summary { cursor: pointer; font-weight: 600; }
+  details[open] > summary { margin-bottom: 1rem; }
+  details { margin-top: 1rem; }
   .small {
     font-size: 0.82rem;
   }
@@ -658,6 +432,8 @@
   /* Install-APK–specific styles. */
   .apk-folder-row {
     display: flex;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
     align-items: center;
     gap: 0.8rem;
   }
@@ -690,6 +466,7 @@
   }
   .apk-row {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
     gap: 0.8rem;
@@ -708,70 +485,5 @@
     font-family: ui-monospace, monospace;
     font-size: 0.88rem;
     word-break: break-all;
-  }
-  .section-card {
-    margin-top: 1rem;
-  }
-  .shizuku-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-  }
-  .shizuku-header {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.3rem;
-  }
-  .shizuku-header h2 {
-    margin: 0;
-  }
-  .status-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    /* Default (not installed / unknown): muted. */
-    background: var(--fg-muted);
-  }
-  .status-dot.stopped {
-    background: var(--warn);
-  }
-  .status-dot.running {
-    background: var(--ok);
-    box-shadow: 0 0 6px var(--ok);
-  }
-  .status-dot.checking {
-    opacity: 0.5;
-  }
-  .shizuku-status {
-    font-size: 0.8rem;
-  }
-  .icon-check {
-    padding: 0.1rem 0.4rem;
-    font-size: 0.85rem;
-    line-height: 1;
-  }
-  .shizuku-row > button {
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .catalog-list {
-    list-style: none;
-    padding: 0;
-    margin: 0.5rem 0 0;
-  }
-  .catalog-list li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.6rem 0;
-    border-bottom: 1px solid var(--bg-button);
-  }
-  .catalog-list li button {
-    white-space: nowrap;
-    flex-shrink: 0;
   }
 </style>

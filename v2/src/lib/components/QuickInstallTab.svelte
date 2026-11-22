@@ -99,15 +99,6 @@
           aria-hidden="true"
         ></span>
         <span class="shizuku-status muted small">{shizukuStatusLabel}</span>
-        <button
-          class="icon-check"
-          onclick={checkShizuku}
-          disabled={shizukuCheckBusy}
-          title="Check whether Shizuku's service is running"
-          aria-label="Check Shizuku status"
-        >
-          {shizukuCheckBusy ? "…" : "⟳"}
-        </button>
       </div>
       <div class="muted small">
         Installs Shizuku if it's missing, then starts its service so other apps can use
@@ -120,8 +111,12 @@
         </div>
       {/if}
     </div>
-    <button class="primary" onclick={setupShizuku} disabled={shizukuBusy}>
-      {shizukuBusy ? "Starting…" : "Install / Start"}
+    <button class="power" onclick={setupShizuku} disabled={shizukuBusy}
+      aria-label="Install and start Shizuku" title="Install and start Shizuku">
+      <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M12 3v9M7 5.5a8 8 0 1 0 10 0" />
+      </svg>
     </button>
   </div>
 </div>
@@ -167,7 +162,9 @@
 </div>
 <style>
   .section-card { margin-top: 1rem; }
+  .power { flex: none; display: grid; place-items: center; aspect-ratio: 1; padding: 0.25rem; }
   .shizuku-row, .shizuku-header, .catalog-list li { display: flex; gap: 1rem; align-items: center; justify-content: space-between; }
   .catalog-list { padding: 0; list-style: none; }
+  .shizuku-header { justify-content: flex-start; flex-wrap: wrap; gap: 0.5rem; }
   .catalog-list li { padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
 </style>

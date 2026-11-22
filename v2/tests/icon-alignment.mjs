@@ -230,6 +230,12 @@ async function collectSiblings(page, screen, offenders) {
 }
 
 async function collect(page, screen, offenders, seen) {
+  const shortButtons = await page.locator("button:visible").evaluateAll(buttons => {
+    const minimum = parseFloat(getComputedStyle(document.documentElement).fontSize) * 2.0625;
+    return buttons.filter(button => button.offsetHeight < Math.floor(minimum))
+      .map(button => button.getAttribute("aria-label") || button.textContent.trim());
+  });
+  assert.deepEqual(shortButtons, [], `Undersized buttons on ${screen}: ${shortButtons.join(", ")}`);
   const records = await page.evaluate(COLLECT);
   assert.ok(records.length > 0, `${screen}: found no icon-bearing buttons or headings to check`);
   for (const record of records) {

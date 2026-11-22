@@ -95,7 +95,6 @@
   type Tab = "overview" | "health" | "ram" | "media" | "launcher" | "apps" | "optimize" | "tweaks" | "remote" | "files" | "snapshot" | "sideload" | "shell" | "logs" | "settings" | "tools";
   let activeTab = $state<Tab>("overview");
   let appListView = $state<"all" | "catalog">("catalog");
-  let apkView = $state<"install" | "folders">("install");
 
   // macOS hides an idle scrollbar, so a tab strip that overflows a narrow
   // window looked cut off. Fade whichever edge has more tabs past it.
@@ -3881,16 +3880,9 @@
   {/if}
   {#if visited.sideload}
     <div hidden={activeTab !== "sideload"}>
-      <div class="header-actions" role="group" aria-label="APK installation view">
-        <button class:active={apkView === "install"} onclick={() => apkView = "install"}>Install APK</button>
-        <button class:active={apkView === "folders"} onclick={() => apkView = "folders"}>Folder & version manager</button>
-      </div>
-      {#if apkView === "install"}
       <SideloadTab {serial} deviceLabel={device?.name ?? ""} />
+      <FolderApkTab {serial} />
       <QuickInstallTab {serial} />
-      {:else}
-        <FolderApkTab {serial} />
-      {/if}
     </div>
   {/if}
   {#if visited.remote}

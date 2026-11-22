@@ -63,7 +63,7 @@ async function exerciseSideloadScan({ browser, base }) {
   await page.getByRole("tab", { name: "Install APK" }).click();
 
   // The remembered folder is shown, so the user can see what Scan would read.
-  await page.getByText(SAVED_FOLDER, { exact: true }).waitFor();
+  await page.getByRole("tabpanel", { name: "Install APK" }).getByText(SAVED_FOLDER, { exact: true }).waitFor();
   const scanButton = page.getByRole("button", { name: "Scan folder" });
   await scanButton.waitFor();
 
@@ -75,6 +75,10 @@ async function exerciseSideloadScan({ browser, base }) {
   );
 
   // Only an explicit click reads it.
+  const quickInstall = page.locator(".catalog-list button").first();
+  await quickInstall.waitFor();
+  assert.ok(await scanButton.evaluate(el => el.offsetHeight) >= await quickInstall.evaluate(el => el.offsetHeight),
+    "Scan folder should be at least as tall as Quick install");
   await scanButton.click();
   await page.waitForFunction(() => window.__SCAN_CALLS__.length > 0);
   scans = await page.evaluate(() => window.__SCAN_CALLS__);

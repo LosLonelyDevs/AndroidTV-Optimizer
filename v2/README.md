@@ -12,8 +12,8 @@ source and contributing.
 Fork controls are composed with the upstream screens: `DesktopAppsTab` supplies
 the unified All apps view, `DesktopSettingsTab` groups the additional controls,
 and `DeviceTools` supplies recording and storage exploration. Install APK retains
-the native installer flow and offers the fork's Folder & version manager.
-The same shared safety engine and active ADB driver serve both views.
+the native installer flow with the fork's version-aware batch installer under
+**APK folder and versions**. Both use the shared safety engine and active ADB driver.
 Release notes live in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Windows portable releases

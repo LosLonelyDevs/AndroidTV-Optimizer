@@ -159,8 +159,8 @@ async function captureScreens(page, shot) {
     await page.locator("#tab-sideload").click();
     await page.getByText("Install APK", { exact: false }).first().waitFor();
     await shot("install-apk");
-    await page.getByRole("button", { name: "Folder & version manager", exact: true }).click();
-    await page.getByRole("button", { name: "Choose folder…", exact: true }).waitFor();
+    await page.locator("summary").filter({ hasText: "APK folder and versions" }).click();
+    await page.locator("details[open]").getByRole("button", { name: "Choose folder…", exact: true }).scrollIntoViewIfNeeded();
     await shot("folder-apk-manager");
 
     // 13. Snapshot (per-device).
@@ -185,7 +185,7 @@ async function captureScreens(page, shot) {
     await shot("snapshots");
 
     // 17. Catalog.
-    await page.getByRole("link", { name: "Catalog", exact: true }).click();
+    await page.goto(`${BASE}/catalog`, { waitUntil: "networkidle" });
     await page.getByRole("searchbox", { name: "Search device profiles" }).fill("acer-ar3-r3");
     await page.getByRole("searchbox", { name: "Search package IDs" }).fill("com.realtek.leanbacklauncher.partnercustomizer");
     await page.locator('[data-profile="acer-ar3-r3"]').click();

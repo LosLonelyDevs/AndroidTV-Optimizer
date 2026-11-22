@@ -44,8 +44,16 @@ try {
   await page.getByRole("heading", { name: "Largest files", exact: true }).waitFor();
   await page.locator("#tab-sideload").click();
   await page.getByRole("heading", { name: "Quick install", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Folder & version manager", exact: true }).click();
-  await page.getByRole("heading", { name: "Shizuku", exact: true }).waitFor();
+  await page.locator("summary").filter({ hasText: "APK folder and versions" }).click();
+  await page.locator("details[open]").getByRole("button", { name: "Choose folder…", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Install and start Shizuku" }).waitFor();
+  const quickInstallHeight = await page.locator(".catalog-list button").first().evaluate(button => button.offsetHeight);
+  const shortButtons = await page.locator("button:visible").evaluateAll(
+    (buttons, minimum) => buttons.filter(button => button.offsetHeight < minimum)
+      .map(button => button.getAttribute("aria-label") || button.textContent.trim()),
+    quickInstallHeight,
+  );
+  assert.deepEqual(shortButtons, [], `Buttons below Quick install height (${quickInstallHeight}px): ${shortButtons.join(", ")}`);
   assert.deepEqual(errors, []);
   console.log("Fork tools passed: recent-address Clear, unified apps, grouped settings, storage, quick install and folder manager.");
 } finally {

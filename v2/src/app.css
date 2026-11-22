@@ -165,6 +165,7 @@ a:hover {
   text-decoration: underline;
 }
 button {
+  min-height: 2.0625rem;
   background: var(--bg-button);
   color: var(--fg-primary);
   border: 1px solid var(--border);
