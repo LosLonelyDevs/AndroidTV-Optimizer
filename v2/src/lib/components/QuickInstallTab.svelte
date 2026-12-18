@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api } from "$lib/api";
+  import { confirmAction } from "$lib/confirm";
   import type { QuickAppRow, ShizukuStatus } from "$lib/types";
   let { serial }: { serial: string } = $props();
   let quickApps = $state<QuickAppRow[]>([]);
@@ -55,18 +56,25 @@
   }
 
   async function setupShizuku() {
+    if (shizukuBusy) return;
+    const target = serial;
     shizukuBusy = true;
     shizukuMsg = "";
     shizukuOk = false;
     try {
-      const r = await api.setupShizuku(serial);
+      const status = await api.shizukuStatus(target);
+      shizukuStatus = status;
+      if (status.other_installed && !await confirmAction(
+        "Replace the existing Shizuku with Shizuku Next? This uninstalls Shizuku for everyone on this TV and clears its settings and app permissions. Shizuku Next will then be installed and started.",
+      )) return;
+      if (target !== serial) return;
+      const r = await api.setupShizuku(target, status.other_installed);
       shizukuOk = r.ok;
       shizukuMsg = r.message;
-      await loadQuickApps();
-      await checkShizuku();
     } catch (e) {
       shizukuMsg = String(e);
     } finally {
+      await checkShizuku();
       shizukuBusy = false;
     }
   }
@@ -105,7 +113,7 @@
       <details class="muted small">
         <summary>Shizuku Next setup help</summary>
         <p>Shizuku Next gives authorized TV apps elevated ADB permissions without root or a pairing code. Use this button again after the TV restarts.</p>
-        <p>If another Shizuku version is installed, stop its service and uninstall it on the TV first. Uninstalling removes its settings and app grants.</p>
+        <p>If another Shizuku version is installed, the app asks before replacing it. Uninstalling clears its settings and app permissions.</p>
       </details>
       {#if shizukuMsg}
         <div class="install-result" class:ok={shizukuOk} class:bad={!shizukuOk}>

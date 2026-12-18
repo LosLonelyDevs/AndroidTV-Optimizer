@@ -451,8 +451,8 @@ export const api = {
     invoke<InstallApkResult>("install_quick_app", { serial, package: pkg }),
   setPlayProtect: (serial: string, enabled: boolean) =>
     invoke<ActionResult>("set_play_protect", { serial, enabled }),
-  setupShizuku: (serial: string) =>
-    invoke<ActionResult>("setup_shizuku", { serial }),
+  setupShizuku: (serial: string, replaceExisting: boolean) =>
+    invoke<ActionResult>("setup_shizuku", { serial, replaceExisting }),
   shizukuStatus: (serial: string) =>
     invoke<ShizukuStatus>("shizuku_status", { serial }),
 

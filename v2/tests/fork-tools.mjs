@@ -60,12 +60,40 @@ try {
   const setupHelp = page.locator("summary").filter({ hasText: "Shizuku Next setup help" });
   await setupHelp.focus();
   await page.keyboard.press("Enter");
-  await page.getByText(/Uninstalling removes its settings and app grants/).waitFor();
+  await page.getByText(/Uninstalling clears its settings and app permissions/).waitFor();
   for (const colorScheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme });
     const bounds = await shizukuButton.boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 720, `Shizuku Next button clipped in ${colorScheme} theme`);
   }
+  await page.evaluate(() => {
+    const bridge = window.__TAURI_INTERNALS__;
+    const invoke = bridge.invoke.bind(bridge);
+    window.shizukuSetupCalls = [];
+    bridge.invoke = async (command, args) => {
+      if (command === "shizuku_status") return { installed: false, running: false, other_installed: true };
+      if (command === "setup_shizuku") {
+        window.shizukuSetupCalls.push(args);
+        return { ok: true, message: "Shizuku Next installed and started." };
+      }
+      return invoke(command, args);
+    };
+  });
+  let replacementPrompt;
+  page.once("dialog", async dialog => {
+    replacementPrompt = dialog.message();
+    await dialog.dismiss();
+  });
+  await shizukuButton.click();
+  await page.getByText("Another Shizuku version is installed", { exact: true }).waitFor();
+  assert.match(replacementPrompt ?? "", /clears its settings and app permissions/);
+  assert.deepEqual(await page.evaluate(() => window.shizukuSetupCalls), []);
+  page.once("dialog", dialog => dialog.accept());
+  await shizukuButton.click();
+  await page.getByText("Shizuku Next installed and started.", { exact: false }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.shizukuSetupCalls), [
+    { serial: "192.168.1.42:5555", replaceExisting: true },
+  ]);
   assert.deepEqual(errors, []);
   console.log("Fork tools passed: recent-address Clear, unified apps, grouped settings, storage, quick install and folder manager.");
 } finally {

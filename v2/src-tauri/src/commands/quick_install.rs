@@ -348,6 +348,8 @@ pub async fn install_quick_app(
 const SHIZUKU_PKG: &str = "moe.shizuku.privileged.api";
 const SHIZUKU_NEXT_APK: &str =
     "https://github.com/rushiranpise/Shizuku-Next/releases/latest/download/shizuku-next.apk";
+const SHIZUKU_REPLACEMENT_REQUIRED: &str =
+    "Another Shizuku version is installed. Press the setup button again to confirm replacement.";
 
 /// Start Shizuku Next's service by exec'ing the native starter (`libshizuku.so`)
 /// bundled in its APK — the same binary the app's own start script runs. It
@@ -459,48 +461,75 @@ pub async fn shizuku_status(
 pub async fn setup_shizuku(
     state: State<'_, AppState>,
     serial: String,
+    replace_existing: Option<bool>,
 ) -> Result<crate::commands::apps::ActionResult, String> {
-    setup_shizuku_impl(state.inner(), &serial).await
+    setup_shizuku_impl(state.inner(), &serial, replace_existing.unwrap_or(false)).await
 }
 
 pub async fn setup_shizuku_impl(
     state: &AppState,
     serial: &str,
+    replace_existing: bool,
 ) -> Result<crate::commands::apps::ActionResult, String> {
     use crate::commands::apps::ActionResult;
 
     let adb = state.adb_snapshot().await;
 
     let install = shizuku_install(adb.as_ref(), serial).await?;
-    if matches!(install, ShizukuInstall::Other) {
+    if matches!(install, ShizukuInstall::Other) && !replace_existing {
         return Ok(ActionResult {
             ok: false,
-            message: "Stop the current Shizuku service and uninstall Shizuku on the TV, then try again. Shizuku Next uses a different signing key. Uninstalling removes existing Shizuku settings and app grants.".to_string(),
+            message: SHIZUKU_REPLACEMENT_REQUIRED.to_string(),
         });
     }
 
-    let freshly_installed = matches!(install, ShizukuInstall::Missing);
-    if freshly_installed {
+    let freshly_installed = if matches!(install, ShizukuInstall::Next) {
+        false
+    } else {
         let client = http_client()?;
         let bytes = fetch_bytes(&client, SHIZUKU_NEXT_APK).await?;
         let dir = crate::commands::files::private_temp_dir("shieldopt-shizuku-next")
             .await
             .map_err(|e| format!("Create temporary APK directory: {e}"))?;
         let tmp = dir.join("shizuku-next.apk");
-        let result = match tokio::fs::write(&tmp, &bytes).await {
-            Ok(()) => Ok(install_with_play_protect(&adb, serial, &tmp.display().to_string()).await),
-            Err(e) => Err(format!("write {}: {e}", tmp.display())),
-        };
+        let result = async {
+            tokio::fs::write(&tmp, &bytes)
+                .await
+                .map_err(|e| format!("write {}: {e}", tmp.display()))?;
+
+            // Recheck after preparing the APK. Never remove a Next install
+            // that appeared while the download was in progress.
+            let current = shizuku_install(adb.as_ref(), serial).await?;
+            if matches!(current, ShizukuInstall::Other) {
+                if !replace_existing {
+                    return Err(SHIZUKU_REPLACEMENT_REQUIRED.to_string());
+                }
+                let out = adb
+                    .shell(serial, &format!("pm uninstall {SHIZUKU_PKG}"))
+                    .await
+                    .map_err(|e| format!("Uninstall existing Shizuku: {e}"))?;
+                if !out.success() || !out.stdout.lines().any(|line| line.trim() == "Success") {
+                    return Err(format!(
+                        "Existing Shizuku uninstall failed: {}",
+                        out.combined().trim()
+                    ));
+                }
+            }
+            if matches!(current, ShizukuInstall::Next) {
+                return Ok(false);
+            }
+            let (message, ok) =
+                install_with_play_protect(&adb, serial, &tmp.display().to_string()).await;
+            if !ok {
+                return Err(format!("Shizuku Next install failed: {}", message.trim()));
+            }
+            Ok(true)
+        }
+        .await;
         let _ = tokio::fs::remove_file(&tmp).await;
         let _ = tokio::fs::remove_dir(&dir).await;
-        let (msg, ok) = result?;
-        if !ok {
-            return Ok(ActionResult {
-                ok: false,
-                message: format!("Shizuku Next install failed: {}", msg.trim()),
-            });
-        }
-    }
+        result?
+    };
 
     let out = adb
         .shell(serial, SHIZUKU_START_CMD)
@@ -622,7 +651,7 @@ mod tests {
                 .on_shell("libshizuku.so", "info: shizuku_server pid is 1403")
                 .on_shell("ps -A -o NAME", "system_server\nshizuku_server\n"),
         );
-        let r = setup_shizuku_impl(&state, "serial").await.unwrap();
+        let r = setup_shizuku_impl(&state, "serial", false).await.unwrap();
         assert!(r.ok, "should report success: {}", r.message);
         assert!(
             r.message.starts_with("Shizuku Next started"),
@@ -645,7 +674,7 @@ mod tests {
                 .on_shell("libshizuku.so", "info: starter begin")
                 .on_shell("ps -A -o NAME", "system_server\n"),
         );
-        let r = setup_shizuku_impl(&state, "serial").await.unwrap();
+        let r = setup_shizuku_impl(&state, "serial", false).await.unwrap();
         assert!(!r.ok, "must not claim success without a running server");
     }
 
