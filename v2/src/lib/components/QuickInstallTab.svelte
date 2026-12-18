@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { api } from "$lib/api";
   import { confirmAction } from "$lib/confirm";
   import type { QuickAppRow, ShizukuStatus } from "$lib/types";
@@ -13,6 +13,7 @@
   let shizukuBusy = $state(false);
   let shizukuMsg = $state("");
   let shizukuOk = $state(false);
+  let destroyed = false;
   // Live install/running state for the status dot. null until the first probe
   // (or if a probe fails) — rendered as "unknown" rather than a false negative.
   let shizukuStatus = $state<ShizukuStatus | null>(null);
@@ -63,18 +64,19 @@
     shizukuOk = false;
     try {
       const status = await api.shizukuStatus(target);
+      if (destroyed || target !== serial) return;
       shizukuStatus = status;
       if (status.other_installed && !await confirmAction(
         "Replace the existing Shizuku with Shizuku Next? This uninstalls Shizuku for everyone on this TV and clears its settings and app permissions. Shizuku Next will then be installed and started.",
       )) return;
-      if (target !== serial) return;
+      if (destroyed || target !== serial) return;
       const r = await api.setupShizuku(target, status.other_installed);
       shizukuOk = r.ok;
       shizukuMsg = r.message;
     } catch (e) {
       shizukuMsg = String(e);
     } finally {
-      await checkShizuku();
+      if (!destroyed) await checkShizuku();
       shizukuBusy = false;
     }
   }
@@ -94,6 +96,7 @@
   }
 
   onMount(() => { loadQuickApps(); checkShizuku(); });
+  onDestroy(() => { destroyed = true; });
 </script>
 <div class="quick-install">
 <div class="card section-card">
