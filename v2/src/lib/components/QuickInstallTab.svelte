@@ -25,7 +25,9 @@
         ? "Service running"
         : shizukuStatus.installed
           ? "Installed · service stopped"
-          : "Not installed",
+          : shizukuStatus.other_installed
+            ? "Another Shizuku version is installed"
+            : "Not installed",
   );
   async function loadQuickApps() {
     try {
@@ -90,7 +92,7 @@
   <div class="shizuku-row">
     <div>
       <div class="shizuku-header">
-        <h2>Shizuku</h2>
+        <h2>Shizuku Next</h2>
         <span
           class="status-dot"
           class:running={shizukuStatus?.running}
@@ -100,11 +102,11 @@
         ></span>
         <span class="shizuku-status muted small">{shizukuStatusLabel}</span>
       </div>
-      <div class="muted small">
-        Installs Shizuku if it's missing, then starts its service so other apps can use
-        elevated ADB permissions — no root, and no pairing code (Android TV never shows
-        one). The service stops on reboot; press this again to start it back up.
-      </div>
+      <details class="muted small">
+        <summary>Shizuku Next setup help</summary>
+        <p>Shizuku Next gives authorized TV apps elevated ADB permissions without root or a pairing code. Use this button again after the TV restarts.</p>
+        <p>If another Shizuku version is installed, stop its service and uninstall it on the TV first. Uninstalling removes its settings and app grants.</p>
+      </details>
       {#if shizukuMsg}
         <div class="install-result" class:ok={shizukuOk} class:bad={!shizukuOk}>
           <span>{shizukuOk ? "✓" : "✕"} {shizukuMsg}</span>
@@ -112,7 +114,7 @@
       {/if}
     </div>
     <button class="power" onclick={setupShizuku} disabled={shizukuBusy}
-      aria-label="Install and start Shizuku" title="Install and start Shizuku">
+      aria-label="Install and start Shizuku Next" title="Install and start Shizuku Next">
       <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none"
         stroke="currentColor" stroke-width="2" stroke-linecap="round">
         <path d="M12 3v9M7 5.5a8 8 0 1 0 10 0" />

@@ -46,7 +46,8 @@ try {
   await page.getByRole("heading", { name: "Quick install", exact: true }).waitFor();
   await page.locator("summary").filter({ hasText: "APK folder and versions" }).click();
   await page.locator("details[open]").getByRole("button", { name: "Choose folder…", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Install and start Shizuku" }).waitFor();
+  const shizukuButton = page.getByRole("button", { name: "Install and start Shizuku Next", exact: true });
+  await shizukuButton.waitFor();
   const quickInstallHeight = await page.locator(".catalog-list button").first().evaluate(button => button.offsetHeight);
   const shortButtons = await page.locator("button:visible").evaluateAll(
     (buttons, minimum) => buttons.filter(button => button.offsetHeight < minimum)
@@ -54,6 +55,17 @@ try {
     quickInstallHeight,
   );
   assert.deepEqual(shortButtons, [], `Buttons below Quick install height (${quickInstallHeight}px): ${shortButtons.join(", ")}`);
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = "125%"; });
+  const setupHelp = page.locator("summary").filter({ hasText: "Shizuku Next setup help" });
+  await setupHelp.focus();
+  await page.keyboard.press("Enter");
+  await page.getByText(/Uninstalling removes its settings and app grants/).waitFor();
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    const bounds = await shizukuButton.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 720, `Shizuku Next button clipped in ${colorScheme} theme`);
+  }
   assert.deepEqual(errors, []);
   console.log("Fork tools passed: recent-address Clear, unified apps, grouped settings, storage, quick install and folder manager.");
 } finally {

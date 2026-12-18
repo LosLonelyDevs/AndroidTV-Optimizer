@@ -1538,7 +1538,7 @@ export function handle(cmd: string, args: Record<string, unknown>): unknown {
         { name: "LocalSend", package: "org.localsend.localsend_app", description: "AirDrop-style local file sharing between your PC, phone, and TV.", source: "github", repo: "localsend/localsend", asset_match: null, tag: null, fallback_url: null, installed: false },
       ];
     case "shizuku_status":
-      return { installed: true, running: true };
+      return { installed: true, running: true, other_installed: false };
     case "display_report":
       return displayReport;
     case "audio_report":

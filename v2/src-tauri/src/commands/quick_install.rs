@@ -346,9 +346,10 @@ pub async fn install_quick_app(
 }
 
 const SHIZUKU_PKG: &str = "moe.shizuku.privileged.api";
-const SHIZUKU_LEGACY_START: &str = "/sdcard/Android/data/moe.shizuku.privileged.api/start.sh";
+const SHIZUKU_NEXT_APK: &str =
+    "https://github.com/rushiranpise/Shizuku-Next/releases/latest/download/shizuku-next.apk";
 
-/// Start Shizuku's service by exec'ing the native starter (`libshizuku.so`)
+/// Start Shizuku Next's service by exec'ing the native starter (`libshizuku.so`)
 /// bundled in its APK — the same binary the app's own start script runs. It
 /// only needs an ADB shell (uid 2000), which is exactly what we have, so none
 /// of the on-device wireless-debugging pairing flow is required. That matters
@@ -356,15 +357,48 @@ const SHIZUKU_LEGACY_START: &str = "/sdcard/Android/data/moe.shizuku.privileged.
 /// path is a dead end there.
 ///
 /// The APK directory name carries a random hash that Android regenerates on
-/// every app update, so it has to be resolved at run time via `pm path` rather
-/// than stored. `echo NO_STARTER` marks a Shizuku too old to ship the starter,
-/// which falls back to the legacy `start.sh`.
+/// every app update, so resolve it at run time via `pm path`.
 const SHIZUKU_START_CMD: &str = concat!(
     "p=$(pm path moe.shizuku.privileged.api | head -n1 | sed 's/^package://; s#/base.apk$##'); ",
     "d=$(ls \"$p/lib\" 2>/dev/null | head -n1); ",
     "if [ -n \"$d\" ] && [ -f \"$p/lib/$d/libshizuku.so\" ]; then \"$p/lib/$d/libshizuku.so\"; ",
-    "else echo NO_STARTER; fi"
+    "else echo 'Native starter not found' >&2; exit 1; fi"
 );
+
+enum ShizukuInstall {
+    Missing,
+    Next,
+    Other,
+}
+
+fn parse_shizuku_install(output: &str) -> Result<ShizukuInstall, String> {
+    if output
+        .lines()
+        .any(|line| line.trim().strip_prefix("Unable to find package: ") == Some(SHIZUKU_PKG))
+    {
+        return Ok(ShizukuInstall::Missing);
+    }
+
+    // The fork uses the same package ID and appends -next to its versionName.
+    let version = output
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("versionName="))
+        .filter(|version| !version.is_empty())
+        .ok_or_else(|| "Could not read the Shizuku package version on this device.".to_string())?;
+    Ok(if version.ends_with("-next") {
+        ShizukuInstall::Next
+    } else {
+        ShizukuInstall::Other
+    })
+}
+
+async fn shizuku_install(adb: &dyn AdbDriver, serial: &str) -> Result<ShizukuInstall, String> {
+    let out = adb
+        .shell(serial, &format!("dumpsys package {SHIZUKU_PKG}"))
+        .await
+        .map_err(|e| format!("Check Shizuku Next installation: {e}"))?;
+    parse_shizuku_install(&out.combined())
+}
 
 /// True when `shizuku_server` is live on the device — the ground truth for
 /// "did it start", rather than trusting the starter's own chatter.
@@ -378,7 +412,7 @@ async fn shizuku_running(adb: &std::sync::Arc<dyn AdbDriver>, serial: &str) -> b
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
         if let Ok(o) = adb.shell(serial, "ps -A -o NAME").await {
-            if o.stdout.contains("shizuku_server") {
+            if o.stdout.lines().any(|line| line.trim() == "shizuku_server") {
                 return true;
             }
         }
@@ -393,6 +427,7 @@ async fn shizuku_running(adb: &std::sync::Arc<dyn AdbDriver>, serial: &str) -> b
 pub struct ShizukuStatus {
     pub installed: bool,
     pub running: bool,
+    pub other_installed: bool,
 }
 
 /// `shizuku_status` — cheap probe of Shizuku's install + service state. Single
@@ -404,25 +439,22 @@ pub async fn shizuku_status(
     serial: String,
 ) -> Result<ShizukuStatus, String> {
     let adb = state.adb_snapshot().await;
-    let installed = adb
-        .shell(&serial, &format!("pm list packages {SHIZUKU_PKG}"))
-        .await
-        .map(|o| o.stdout.contains(SHIZUKU_PKG))
-        .unwrap_or(false);
+    let install = shizuku_install(adb.as_ref(), &serial).await?;
+    let installed = matches!(install, ShizukuInstall::Next);
     let running = installed
         && adb
             .shell(&serial, "ps -A -o NAME")
             .await
-            .map(|o| o.stdout.contains("shizuku_server"))
+            .map(|o| o.stdout.lines().any(|line| line.trim() == "shizuku_server"))
             .unwrap_or(false);
-    Ok(ShizukuStatus { installed, running })
+    Ok(ShizukuStatus {
+        installed,
+        running,
+        other_installed: matches!(install, ShizukuInstall::Other),
+    })
 }
 
-/// `setup_shizuku` — install Shizuku if it's missing, then start its service.
-/// Safe to re-run: an existing install is left alone and only the service is
-/// (re)started, which is what makes this usable as a plain "start it again
-/// after a reboot" button. Reuses the quick-install downloader + Play-Protect
-/// wrap.
+/// Install Shizuku Next if missing, then start its service.
 #[tauri::command]
 pub async fn setup_shizuku(
     state: State<'_, AppState>,
@@ -439,82 +471,47 @@ pub async fn setup_shizuku_impl(
 
     let adb = state.adb_snapshot().await;
 
-    // 1. Install if not already present.
-    let installed = adb
-        .shell(serial, &format!("pm list packages {SHIZUKU_PKG}"))
-        .await
-        .map(|o| o.stdout.contains(SHIZUKU_PKG))
-        .unwrap_or(false);
-    let freshly_installed = !installed;
-    if !installed {
-        let app = QuickApp {
-            name: "Shizuku".to_string(),
-            package: SHIZUKU_PKG.to_string(),
-            description: String::new(),
-            source: "github".to_string(),
-            repo: Some("RikkaApps/Shizuku".to_string()),
-            asset_match: None,
-            tag: None,
-            fallback_url: None,
-        };
-        let abilist = adb
-            .shell(serial, "getprop ro.product.cpu.abilist")
-            .await
-            .map(|o| o.stdout.trim().to_string())
-            .unwrap_or_default();
-        let abis: Vec<String> = abilist
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
+    let install = shizuku_install(adb.as_ref(), serial).await?;
+    if matches!(install, ShizukuInstall::Other) {
+        return Ok(ActionResult {
+            ok: false,
+            message: "Stop the current Shizuku service and uninstall Shizuku on the TV, then try again. Shizuku Next uses a different signing key. Uninstalling removes existing Shizuku settings and app grants.".to_string(),
+        });
+    }
+
+    let freshly_installed = matches!(install, ShizukuInstall::Missing);
+    if freshly_installed {
         let client = http_client()?;
-        let url = resolve_url(&client, &app, &abis).await?;
-        let bytes = fetch_bytes(&client, &url).await?;
-        let tmp = std::env::temp_dir().join("shieldopt-shizuku.apk");
-        tokio::fs::write(&tmp, &bytes)
+        let bytes = fetch_bytes(&client, SHIZUKU_NEXT_APK).await?;
+        let dir = crate::commands::files::private_temp_dir("shieldopt-shizuku-next")
             .await
-            .map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        let (msg, ok) = install_with_play_protect(&adb, serial, &tmp.display().to_string()).await;
+            .map_err(|e| format!("Create temporary APK directory: {e}"))?;
+        let tmp = dir.join("shizuku-next.apk");
+        let result = match tokio::fs::write(&tmp, &bytes).await {
+            Ok(()) => Ok(install_with_play_protect(&adb, serial, &tmp.display().to_string()).await),
+            Err(e) => Err(format!("write {}: {e}", tmp.display())),
+        };
         let _ = tokio::fs::remove_file(&tmp).await;
+        let _ = tokio::fs::remove_dir(&dir).await;
+        let (msg, ok) = result?;
         if !ok {
             return Ok(ActionResult {
                 ok: false,
-                message: format!("Shizuku install failed: {}", msg.trim()),
+                message: format!("Shizuku Next install failed: {}", msg.trim()),
             });
         }
     }
 
-    // 2. Start the service via the bundled native starter. Restarting an
-    // already-running server is fine — the starter kills the old process first.
     let out = adb
         .shell(serial, SHIZUKU_START_CMD)
         .await
-        .map_err(|e| format!("start Shizuku: {e}"))?;
-    let mut combined = out.combined();
+        .map_err(|e| format!("Start Shizuku Next: {e}"))?;
 
-    // 3. Pre-13 Shizuku has no native starter — fall back to the script it
-    // writes to external storage on first launch, opening the app to trigger it.
-    if combined.contains("NO_STARTER") {
-        let _ = adb
-            .shell(
-                serial,
-                &format!("monkey -p {SHIZUKU_PKG} -c android.intent.category.LAUNCHER 1"),
-            )
-            .await;
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        combined = adb
-            .shell(serial, &format!("sh {SHIZUKU_LEGACY_START}"))
-            .await
-            .map(|o| o.combined())
-            .unwrap_or_default();
-    }
-
-    // 4. Trust the process table, not the starter's own output.
-    if shizuku_running(&adb, serial).await {
+    if out.success() && shizuku_running(&adb, serial).await {
         let prefix = if freshly_installed {
-            "Shizuku installed and started"
+            "Shizuku Next installed and started"
         } else {
-            "Shizuku started"
+            "Shizuku Next started"
         };
         return Ok(ActionResult {
             ok: true,
@@ -527,13 +524,30 @@ pub async fn setup_shizuku_impl(
 
     Ok(ActionResult {
         ok: false,
-        message: format!("Shizuku didn't start: {}", combined.trim()),
+        message: format!("Shizuku Next didn't start: {}", out.combined().trim()),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shizuku_next_is_distinguished_from_other_installs() {
+        assert!(matches!(
+            parse_shizuku_install("    versionName=14.0.46-beta-next\r\n").unwrap(),
+            ShizukuInstall::Next
+        ));
+        assert!(matches!(
+            parse_shizuku_install("    versionName=13.5.4").unwrap(),
+            ShizukuInstall::Other
+        ));
+        assert!(matches!(
+            parse_shizuku_install("Unable to find package: moe.shizuku.privileged.api").unwrap(),
+            ShizukuInstall::Missing
+        ));
+        assert!(parse_shizuku_install("Permission Denial").is_err());
+    }
 
     #[test]
     fn catalog_parses_and_has_known_apps() {
@@ -601,14 +615,17 @@ mod tests {
         use crate::commands::test_support::{state_with, MockAdb};
         let state = state_with(
             MockAdb::default()
-                .on_shell("pm list packages", "package:moe.shizuku.privileged.api")
+                .on_shell(
+                    "dumpsys package moe.shizuku.privileged.api",
+                    "    versionName=14.0.46-next\n",
+                )
                 .on_shell("libshizuku.so", "info: shizuku_server pid is 1403")
                 .on_shell("ps -A -o NAME", "system_server\nshizuku_server\n"),
         );
         let r = setup_shizuku_impl(&state, "serial").await.unwrap();
         assert!(r.ok, "should report success: {}", r.message);
         assert!(
-            r.message.starts_with("Shizuku started"),
+            r.message.starts_with("Shizuku Next started"),
             "an existing install should read as started, not installed: {}",
             r.message
         );
@@ -621,7 +638,10 @@ mod tests {
         // table is the ground truth, so this must not report ok.
         let state = state_with(
             MockAdb::default()
-                .on_shell("pm list packages", "package:moe.shizuku.privileged.api")
+                .on_shell(
+                    "dumpsys package moe.shizuku.privileged.api",
+                    "    versionName=14.0.46-next\n",
+                )
                 .on_shell("libshizuku.so", "info: starter begin")
                 .on_shell("ps -A -o NAME", "system_server\n"),
         );

@@ -757,6 +757,7 @@ export interface QuickAppRow extends QuickApp {
 export interface ShizukuStatus {
   installed: boolean;
   running: boolean;
+  other_installed: boolean;
 }
 
 export interface WriteResult {
