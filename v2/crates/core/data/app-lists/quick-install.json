@@ -30,12 +30,12 @@
     "fallback_url": null
   },
   {
-    "name": "ObtainX",
-    "package": "dev.bikram.obtainx",
-    "description": "Get app updates straight from their GitHub releases — Obtainium reimagined with a TV-friendly UI.",
+    "name": "Obtainium",
+    "package": "dev.imranr.obtainium",
+    "description": "Install and update Android apps directly from their release sources.",
     "source": "github",
-    "repo": "bikram-agarwal/ObtainX",
-    "asset_match": null,
+    "repo": "ImranR98/Obtainium",
+    "asset_match": "app-release.apk",
     "tag": null,
     "fallback_url": null
   },

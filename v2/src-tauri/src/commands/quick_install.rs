@@ -17,7 +17,9 @@ use crate::engine::{select_asset, ReleaseAsset};
 
 use super::sideload::InstallApkResult;
 use super::AppState;
-use atv_optimizer_core::engine::install_outcome::decode_install_error;
+use atv_optimizer_core::engine::install_outcome::{
+    combine_streams, decode_install_error, install_succeeded,
+};
 
 /// One catalog entry. Mirrors `quick-install.json`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -257,9 +259,12 @@ pub(crate) async fn install_with_play_protect(
         )
         .await;
 
-    let result = adb
-        .raw_transfer(&["-s", serial, "install", "-r", "-g", apk_path])
-        .await;
+    let mut args = vec!["-s", serial, "install", "-r"];
+    if adb.uses_host_server() {
+        args.push("-g");
+    }
+    args.push(apk_path);
+    let result = adb.raw_transfer(&args).await;
 
     // Restore — `null` means the key was unset, so delete it rather than write "null".
     let restore = |key: &str, val: &str| -> String {
@@ -282,12 +287,8 @@ pub(crate) async fn install_with_play_protect(
 
     match result {
         Ok(out) => {
-            let combined = if out.stdout.trim().is_empty() {
-                out.stderr
-            } else {
-                out.stdout
-            };
-            let ok = combined.contains("Success");
+            let combined = combine_streams(&out.stdout, &out.stderr);
+            let ok = install_succeeded(out.success(), &combined);
             (combined, ok)
         }
         Err(e) => (format!("adb install: {e}"), false),
@@ -578,6 +579,53 @@ mod tests {
         assert!(parse_shizuku_install("Permission Denial").is_err());
     }
 
+    #[tokio::test]
+    async fn quick_install_uses_supported_flags_for_the_selected_engine() {
+        use crate::commands::test_support::{state_with, MockAdb};
+
+        for native in [true, false] {
+            let mock = MockAdb::default().on_raw(" install ", "Success\n");
+            let mock = if native {
+                mock.without_host_server()
+            } else {
+                mock
+            };
+            let log = mock.raw_log();
+            let adb = state_with(mock).adb_snapshot().await;
+            let (_, ok) = install_with_play_protect(&adb, "serial", "fixture.apk").await;
+            assert!(ok);
+            let expected = if native {
+                "-s serial install -r fixture.apk"
+            } else {
+                "-s serial install -r -g fixture.apk"
+            };
+            assert_eq!(*log.lock().unwrap(), [expected]);
+        }
+    }
+
+    #[test]
+    fn obtainium_selects_the_official_universal_apk() {
+        let app = super::super::loader::load_quick_apps()
+            .into_iter()
+            .find(|app| app.package == "dev.imranr.obtainium")
+            .unwrap();
+        let assets = [
+            "app-arm64-v8a-fdroid-release.apk",
+            "app-fdroid-release.apk",
+            "app-arm64-v8a-release.apk",
+            "app-release.apk",
+        ]
+        .map(|name| ReleaseAsset {
+            name: name.into(),
+            url: name.into(),
+        });
+        assert_eq!(app.repo.as_deref(), Some("ImranR98/Obtainium"));
+        assert_eq!(
+            select_url(&app, &assets, &["arm64-v8a".into()]).unwrap(),
+            "app-release.apk"
+        );
+    }
+
     #[test]
     fn catalog_parses_and_has_known_apps() {
         let apps = super::super::loader::load_quick_apps();
@@ -585,7 +633,7 @@ mod tests {
         assert!(apps
             .iter()
             .any(|a| a.package == "io.gh.reisxd.tizentube.cobalt"));
-        assert!(apps.iter().any(|a| a.package == "dev.bikram.obtainx"));
+        assert!(apps.iter().any(|a| a.package == "dev.imranr.obtainium"));
         // Every entry needs a usable source.
         for a in &apps {
             match a.source.as_str() {
